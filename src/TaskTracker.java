@@ -1,8 +1,14 @@
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Scanner;
@@ -10,7 +16,11 @@ import java.util.Scanner;
 public class TaskTracker {
     private static final Path TASK_FILE = Path.of("tasks.tsv").toAbsolutePath();
 
-    private record Task(String title, boolean completed) {}
+    record Task(String title, boolean completed, LocalDate dueDate) {
+        Task withCompleted(boolean completed) {
+            return new Task(title, completed, dueDate);
+        }
+    }
 
     public static void main(String[] args) {
         try (Scanner input = new Scanner(System.in)) {
@@ -51,8 +61,9 @@ public class TaskTracker {
             System.out.println("Enter a title before adding a task.");
             return;
         }
-        tasks.add(new Task(title, false));
-        saveTasks(tasks);
+        List<Task> updated = new ArrayList<>(tasks);
+        updated.add(new Task(title, false, null));
+        replaceTasks(tasks, updated);
         System.out.println("Task added.");
     }
 
@@ -63,7 +74,8 @@ public class TaskTracker {
         }
         for (int index = 0; index < tasks.size(); index++) {
             Task task = tasks.get(index);
-            System.out.printf("%d. [%s] %s%n", index + 1, task.completed() ? "x" : " ", task.title());
+            String due = task.dueDate() == null ? "" : " (due " + task.dueDate() + ")";
+            System.out.printf("%d. [%s] %s%s%n", index + 1, task.completed() ? "x" : " ", task.title(), due);
         }
     }
 
@@ -90,34 +102,76 @@ public class TaskTracker {
         }
 
         int index = number - 1;
+        List<Task> updated = new ArrayList<>(tasks);
         if (delete) {
-            tasks.remove(index);
+            updated.remove(index);
         } else {
-            tasks.set(index, new Task(tasks.get(index).title(), true));
+            updated.set(index, tasks.get(index).withCompleted(true));
         }
-        saveTasks(tasks);
+        replaceTasks(tasks, updated);
         System.out.println(delete ? "Task deleted." : "Task completed.");
     }
 
-    private static List<Task> loadTasks() throws IOException {
+    static List<Task> loadTasks() throws IOException {
         List<Task> tasks = new ArrayList<>();
         if (Files.notExists(TASK_FILE)) {
             return tasks;
         }
         for (String line : Files.readAllLines(TASK_FILE)) {
             String[] fields = line.split("\t", 2);
-            if (fields.length != 2 || !(fields[0].equals("0") || fields[0].equals("1"))) {
-                throw new IOException("Invalid row in " + TASK_FILE.getFileName());
+            try {
+                if (fields.length == 2 && validStatus(fields[0])) {
+                    tasks.add(new Task(fields[1], fields[0].equals("1"), null));
+                    continue;
+                }
+                if (fields[0].equals("v2")) {
+                    String[] row = line.split("\t", 4);
+                    if (row.length == 4 && validStatus(row[1])) {
+                        LocalDate dueDate = row[2].isEmpty() ? null : LocalDate.parse(row[2]);
+                        tasks.add(new Task(row[3], row[1].equals("1"), dueDate));
+                        continue;
+                    }
+                }
+            } catch (DateTimeParseException error) {
+                throw new IOException("Invalid due date in " + TASK_FILE.getFileName(), error);
             }
-            tasks.add(new Task(fields[1], fields[0].equals("1")));
+            throw new IOException("Invalid row in " + TASK_FILE.getFileName());
         }
         return tasks;
     }
 
-    private static void saveTasks(List<Task> tasks) throws IOException {
+    private static boolean validStatus(String value) {
+        return value.equals("0") || value.equals("1");
+    }
+
+    private static void replaceTasks(List<Task> tasks, List<Task> updated) throws IOException {
+        saveTasks(tasks, updated);
+        tasks.clear();
+        tasks.addAll(updated);
+    }
+
+    static void saveTasks(List<Task> original, List<Task> updated) throws IOException {
+        Path lockFile = TASK_FILE.resolveSibling(".tasks.lock");
+        try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                FileLock lock = channel.tryLock()) {
+            if (lock == null) {
+                throw new IOException("Another instance is saving tasks. Try again.");
+            }
+            if (!loadTasks().equals(original)) {
+                throw new IOException("Tasks changed in another instance. Reopen the app to load them.");
+            }
+            writeTasks(updated);
+        } catch (OverlappingFileLockException error) {
+            throw new IOException("Another instance is saving tasks. Try again.", error);
+        }
+    }
+
+    private static void writeTasks(List<Task> tasks) throws IOException {
         List<String> lines = new ArrayList<>();
         for (Task task : tasks) {
-            lines.add((task.completed() ? "1\t" : "0\t") + task.title());
+            String status = task.completed() ? "1" : "0";
+            String dueDate = task.dueDate() == null ? "" : task.dueDate().toString();
+            lines.add("v2\t" + status + "\t" + dueDate + "\t" + task.title());
         }
 
         Path tempFile = Files.createTempFile(TASK_FILE.getParent(), "tasks-", ".tmp");

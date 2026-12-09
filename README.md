@@ -1,17 +1,30 @@
 # Java Task Tracker
 
-A command-line app for managing a personal to-do list. It uses the Java standard library and saves tasks in a local text file between runs.
+A desktop task manager built with Java Swing. Create and edit tasks, assign optional due dates, and track what is open or complete.
+
+![Java Task Tracker desktop app with three example tasks](docs/task-tracker.png)
+
+## Features
+
+- Add, edit, and delete tasks.
+- Mark completed work and reopen tasks when needed.
+- Search by title, filter by status, and sort by clicking a column heading.
+- Save changes automatically to `tasks.tsv` in the current directory.
 
 ## Run locally
 
-Install JDK 17 or later. Open a terminal in the repository root and run:
+Install JDK 17 or later. From the repository root, compile and launch the desktop app:
 
 ```sh
-java src/TaskTracker.java
+javac -d out src/TaskTracker.java src/TaskBoard.java
+java -cp out TaskBoard
 ```
 
-Choose a menu option to add a task, list tasks, mark one complete, or delete one. Use the number shown in the list when selecting a task. The app saves each change to `tasks.tsv` in the current directory.
+Enter dates as `YYYY-MM-DD`, or leave the date field empty. Select a row to edit, complete, reopen, or delete it.
 
-## How it works
+To use the terminal menu, run `java src/TaskTracker.java`. Both interfaces read the same task file, including tasks saved with the original terminal version.
 
-`TaskTracker.java` uses a `Task` record for the title and completion status, an `ArrayList` to manage tasks in memory, and `java.nio.file` to load and save UTF-8 text. Each saved line contains a status and a title separated by a tab.
+## Code overview
+
+- `TaskBoard.java` defines the desktop interface, table model, search and status filters.
+- `TaskTracker.java` defines the task record, terminal menu, and file storage. It writes changes to a temporary file before replacing the task file.

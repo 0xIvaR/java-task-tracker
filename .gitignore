@@ -2,3 +2,4 @@
 /out/
 /tasks.tsv
 /tasks-*.tmp
+/.tasks.lock
